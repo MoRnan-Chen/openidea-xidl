@@ -3,3 +3,4 @@
 *.oiplugin
 *.key
 keys/
+.openidea/

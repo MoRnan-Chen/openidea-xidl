@@ -821,7 +821,89 @@ pub fn definition_locations(doc: &ProviderDocument, at: Position) -> Vec<Locatio
             }
         }
     }
+    // Ctrl+click on a schema declaration name: return the declaration itself.
+    // The editor treats a target that covers the caret as "this is the declaration"
+    // and runs Find Usages, which lists every indexed reference (the document
+    // indexer contributes references for the key `xidl#schema#<name>`).
+    if let Some(range) = schema_definition_name_at(&doc.text, offset) {
+        return vec![Location {
+            path: doc.path.clone(),
+            range: Range::new(
+                text::position(&doc.text, range.start),
+                text::position(&doc.text, range.end),
+            ),
+        }];
+    }
+    // Fallback for a reference the project index has not picked up yet: resolve a
+    // user type name against a schema declaration in the same file.
+    if let Some(range) = same_file_schema_reference_at(&doc.text, offset) {
+        return vec![Location {
+            path: doc.path.clone(),
+            range: Range::new(
+                text::position(&doc.text, range.start),
+                text::position(&doc.text, range.end),
+            ),
+        }];
+    }
     Vec::new()
+}
+
+/// Byte range of the name in `schema <name>` declarations when `offset` lies
+/// inside it (quotes excluded for quoted names).
+pub fn schema_definition_name_at(text: &str, offset: usize) -> Option<ByteRange<usize>> {
+    let toks = lex(text);
+    for i in 0..toks.len() {
+        if toks[i].kind == TokKind::Ident && text_of(text, &toks[i]) == "schema" {
+            if let Some(j) = next_code(&toks, i) {
+                let nt = &toks[j];
+                if matches!(nt.kind, TokKind::Ident | TokKind::Str) {
+                    let r = content_range(nt);
+                    if offset >= r.start && offset <= r.end {
+                        return Some(r);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// For a user type reference in a field/parameter (classified as `Type` by the
+/// lexer and name-matched to a `schema` declaration in the same file), the byte
+/// range of that declaration's name.
+pub fn same_file_schema_reference_at(text: &str, offset: usize) -> Option<ByteRange<usize>> {
+    let toks = lex(text);
+    let classified = classify(text);
+    let mut at = None;
+    for c in &classified {
+        if offset >= c.tok.start && offset <= c.tok.end {
+            at = Some(c);
+            break;
+        }
+    }
+    let c = at?;
+    if c.kind != Highlight::Type || c.tok.kind != TokKind::Ident || schema_definition_name_at(text, offset).is_some() {
+        return None;
+    }
+    let word = text_of(text, &c.tok);
+    let mut def = None;
+    for i in 0..toks.len() {
+        if toks[i].kind == TokKind::Ident && text_of(text, &toks[i]) == "schema" {
+            if let Some(j) = next_code(&toks, i) {
+                let nt = &toks[j];
+                let same = match nt.kind {
+                    TokKind::Ident => text_of(text, nt) == word,
+                    TokKind::Str => unquote(text_of(text, nt)) == word,
+                    _ => false,
+                };
+                if same && nt.start != c.tok.start {
+                    def = Some(content_range(nt));
+                    break;
+                }
+            }
+        }
+    }
+    def
 }
 
 pub fn document_links(doc: &ProviderDocument) -> Vec<DocumentLink> {
@@ -965,6 +1047,56 @@ endpoints {
         let locs = definition_locations(&doc, at);
         assert_eq!(locs.len(), 1);
         assert_eq!(locs[0].path, "/project/act/spec/common.xidl");
+    }
+
+    #[test]
+    fn definition_on_schema_name_returns_itself() {
+        let host = MockHost::install();
+        host.set_project_root(Some("/project"));
+        let text = "schema foo {\n    a: string\n}\nendpoints {\n    post /x\n    . foo\n    204;\n}\n";
+        host.open_editor("/project/x.xidl", "xidl", text, &[]);
+        let doc = host.provider_document().unwrap();
+        // click on the declaration name `foo` in `schema foo {`
+        let at = text::position(text, text.find("schema foo").unwrap() + "schema ".len());
+        let locs = definition_locations(&doc, at);
+        assert_eq!(locs.len(), 1, "declaration name must resolve to itself so the editor shows usages");
+        assert_eq!(locs[0].path, "/project/x.xidl");
+        assert_eq!(locs[0].range.start.line, 0);
+        assert_eq!(locs[0].range.start.character, 7);
+        assert_eq!(locs[0].range.end.character, 10);
+        // click on the reference `. foo` finds the same-file schema declaration
+        let ref_at = text::position(text, text.rfind(". foo").unwrap() + 3);
+        let ref_locs = definition_locations(&doc, ref_at);
+        assert_eq!(ref_locs.len(), 1);
+        assert_eq!(ref_locs[0].range.start.line, 0);
+        assert_eq!(ref_locs[0].range.start.character, 7);
+    }
+
+    #[test]
+    fn definition_on_activity_schema_definition_name() {
+        let path = r"C:\code\go\workspace\src\tcg-server\spec\admin\activity.xidl";
+        let Ok(text) = std::fs::read_to_string(path) else { return };
+        let host = MockHost::install();
+        host.set_project_root(Some("C:/code/go/workspace/src/tcg-server"));
+        host.open_editor("C:/code/go/workspace/src/tcg-server/spec/admin/activity.xidl", "xidl", &text, &[]);
+        let doc = host.provider_document().unwrap();
+        let name = "admin_activity_cancel_req";
+        let def_off = text.find("schema admin_activity_cancel_req").unwrap() + "schema ".len() + 3;
+        let def_at = text::position(&text, def_off);
+        let locs = definition_locations(&doc, def_at);
+        assert_eq!(locs.len(), 1, "schema declaration name should point at itself");
+        assert_eq!(locs[0].range.start.line, 220);
+        // the reference line `. admin_activity_cancel_req` resolves to the declaration line
+        let ref_off = text.find(". admin_activity_cancel_req").unwrap() + 4;
+        let ref_at = text::position(&text, ref_off);
+        let ref_locs = definition_locations(&doc, ref_at);
+        assert_eq!(ref_locs.len(), 1);
+        assert_eq!(ref_locs[0].range.start.line, 220);
+        // a word unrelated to any schema must not resolve
+        let other_off = text.find("version").unwrap() + 2;
+        let other_at = text::position(&text, other_off);
+        assert!(definition_locations(&doc, other_at).is_empty());
+        let _ = name;
     }
 
     #[test]

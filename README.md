@@ -14,6 +14,8 @@ An [OpenIDEA](https://openidea.sh) language plugin for `.xidl` files — a go-ze
 - **Code folding**: `{ … }` blocks
 - **Go to definition**
   - Cross-file: `schema` definitions and type references (field types, query parameters, path parameters, request/response types) are published through `documentIndexers`; `Ctrl+B` / `Ctrl+Click` jumps to the declaration, and Find Usages / Rename work as well
+  - `Ctrl+B` / `Ctrl+Click` on a `schema` declaration name shows its usages (including the indexed references) instead of reporting a missing language server
+  - Same-file fallback: a user type reference jumps to the matching `schema` declaration in the same file even before the project index is ready
   - `include { "path/to/file.xidl" }`: `Ctrl+B` / `Ctrl+Click` jumps to the included file, and the path is shown as a clickable link
 - **Language definition**: `.xidl` extension, `//` line comments, indentation and bracket pairing
 - **Icons**: plugin icon (`icons/plugin.svg`, shown in Settings › Plugins and the marketplace) and `.xidl` file icon (`icons/xidl.svg`, contributed via `[[contributes.fileIcons]]`, shown in the project tree and editor tabs regardless of the active icon theme)

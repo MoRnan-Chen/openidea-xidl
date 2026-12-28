@@ -1,6 +1,6 @@
 id = "mornan-chen.xidl"
 name = "XIDL Support"
-version = "0.1.0"
+version = "0.1.1"
 description = "Syntax highlighting, outline, folding and go-to-definition for XIDL (.xidl) files."
 authors = ["MoRnan-Chen"]
 homepage = "https://github.com/MoRnan-Chen/openidea-xidl"
