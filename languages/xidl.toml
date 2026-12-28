@@ -1,0 +1,9 @@
+id = "xidl"
+name = "XIDL"
+extensions = ["xidl"]
+line-comment = "//"
+indent = { tab-size = 4, insert-spaces = true }
+
+[editing]
+indent-after = ["{"]
+pairs = ['"', "`"]
