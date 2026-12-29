@@ -1,0 +1,21 @@
+version "2.0"
+include {
+  "common.xidl"
+}
+@server "public"
+@middleware_replace_map {"auth:admin_auth" "cors:cors"}
+@dir "admin/mask"
+endpoints {
+    @summary "解密密文"
+    @name "text_decrypt"
+    @tags {"后台/加密解密模块"}
+    get /act/admin/secret_text/decrypt
+    ?{
+       text ?: string
+    }
+      200 text_decrypt_resp
+    ;
+}
+schema text_decrypt_resp{
+    result : string
+}

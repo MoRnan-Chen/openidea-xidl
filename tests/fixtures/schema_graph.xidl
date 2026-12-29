@@ -1,0 +1,9 @@
+schema foo {
+    a: bar
+}
+schema bar {
+    b: string
+}
+endpoints {
+    get /x 200 foo;
+}

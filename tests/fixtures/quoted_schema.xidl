@@ -1,0 +1,12 @@
+version "2.0"
+
+schema "test_push_order_resp" {
+    id: int64
+    name: string
+}
+
+cmd "version"
+cmd root {
+    cmd bash
+    cmd zsh
+}

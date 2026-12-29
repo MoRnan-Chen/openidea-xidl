@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  # Baseline wasm size (0.1.1): 278,264 bytes. Allow +10%.
+  WASM_SIZE_LIMIT: 306090
+
+jobs:
+  ci:
+    name: fmt, clippy, test, build, check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable, wasm32-wasip2)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry, git and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '.github/workflows/ci.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test
+
+      - name: Install openidea-plugin
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          URL="https://github.com/l0ng-ai/openidea/releases/latest/download/openidea-plugin-linux-x86_64.gz"
+          if curl -fsSL "$URL" -o "$RUNNER_TEMP/openidea-plugin.gz"; then
+            gunzip -c "$RUNNER_TEMP/openidea-plugin.gz" > "$HOME/.local/bin/openidea-plugin"
+            chmod +x "$HOME/.local/bin/openidea-plugin"
+          else
+            echo "release binary unavailable; building openidea-plugin from source"
+            cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/openidea-plugin" --version
+
+      - name: Build and validate plugin package
+        run: |
+          set -euo pipefail
+          openidea-plugin build
+          openidea-plugin check
+          size=$(stat -c %s dist/plugin.wasm)
+          echo "dist/plugin.wasm: ${size} bytes (limit ${WASM_SIZE_LIMIT})"
+          if [ "$size" -gt "$WASM_SIZE_LIMIT" ]; then
+            echo "::error::dist/plugin.wasm (${size} bytes) exceeds the budget of ${WASM_SIZE_LIMIT} bytes"
+            exit 1
+          fi

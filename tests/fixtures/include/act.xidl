@@ -1,0 +1,10 @@
+version "2.0"
+
+include {
+  "common.xidl"
+  "db/op.xidl"
+}
+
+schema local_item {
+    id: int64
+}

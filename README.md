@@ -43,13 +43,37 @@ cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin 
 rustup target add wasm32-wasip2
 ```
 
-Then:
+Then, from the repository root:
 
 ```powershell
-cargo test                 # unit tests against the SDK mock host
-openidea-plugin build      # build dist/plugin.wasm and validate
+cargo test                 # unit + integration tests (SDK mock host)
+openidea-plugin build      # build dist/plugin.wasm and validate the package
 openidea-plugin check      # validate the package as installation would
 openidea-plugin link       # link this folder to a local OpenIDEA (development mode)
+```
+
+Or run the whole gate at once:
+
+```powershell
+pwsh -File scripts/verify.ps1     # fmt, clippy -D warnings, test, build, check, wasm budget
+```
+
+On a machine where rustup/cargo are not on PATH (for example the author's
+workspace), set `RUSTUP_HOME`, `CARGO_HOME` and prepend `%CARGO_HOME%\bin` to
+`Path` before running the commands (the scripts do this automatically for
+`C:\enviroment\Rust`).
+
+### Tests and the optional real corpus
+
+- Unit tests live inside each module (`src/*.rs`) and use fixtures under
+  `tests/fixtures/`; host integration tests are in `tests/navigation_test.rs`.
+- `tests/corpus_audit.rs` audits a real directory of `.xidl` files but only
+  runs when `XIDL_CORPUS_ROOT` is set (otherwise it prints a notice and skips):
+
+```powershell
+$env:XIDL_CORPUS_ROOT = "C:\code\go\workspace\src"
+cargo test --test corpus_audit -- --nocapture
+# prints: corpus: N files, D defs, R refs, I includes
 ```
 
 In OpenIDEA, open **Settings › Plugins**, select **XIDL Support** under "Linked for development", click **Review Permissions…** and allow `project.read`, then open any `.xidl` file.
@@ -59,24 +83,61 @@ After changing code, run `openidea-plugin build` and reload the plugin (linked p
 ## Project layout
 
 ```text
-plugin.toml            # manifest: language, file icons, document indexer, providers
-languages/xidl.toml    # language definition
-src/lib.rs             # extension wiring
-src/xidl.rs            # lexer, highlighter, outline, indexing, include resolution, tests
-icons/plugin.svg       # plugin icon
-icons/xidl.svg         # .xidl file icon
-AGENTS.md              # notes for AI coding agents
+plugin.toml                # manifest: language, file icons, document indexer, providers
+Cargo.toml / Cargo.lock    # crate definition / pinned dependencies
+languages/xidl.toml        # language definition
+icons/plugin.svg           # plugin icon
+icons/xidl.svg             # .xidl file icon
+src/
+  lib.rs                   # plugin entry: XidlPlugin + trait forwarding + register_plugin!
+  lexer.rs                 # tokens, keyword tables, lex()
+  text.rs                  # token text helpers (slice, unquote, content range, neighbors)
+  schema.rs                # schema name collection + shared key prefix
+  highlight.rs             # context-aware classify() and highlights()
+  outline.rs               # structure outline (schema / endpoints / cmd)
+  folding.rs               # brace folding
+  index.rs                 # document indexer edges (definitions / references)
+  include.rs               # include { ... } parsing + include-path resolution
+  project_files.rs         # ProjectFiles port — the only module calling the host
+  navigation.rs            # definition targets (include / schema name / same-file fallback)
+  links.rs                 # document-links for include targets
+tests/
+  fixtures/                # committed, sanitised .xidl samples used by tests
+  navigation_test.rs       # MockHost integration tests
+  corpus_audit.rs          # optional real-corpus audit (XIDL_CORPUS_ROOT)
+docs/
+  architecture.md          # layers, dependency rules, contracts
+  adr/                     # 0001 single crate, 0002 project-files port, 0003 coordinates/keys
+scripts/
+  verify.ps1 / verify.sh   # local gate mirroring CI
+  release.ps1              # signed pack + SHA-256 + next steps
+.github/workflows/ci.yml   # fmt, clippy, test, build, check, wasm size budget
+CHANGELOG.md               # Keep a Changelog history
+AGENTS.md                  # notes for AI coding agents
 ```
+
+Architecture and dependency rules are documented in
+[docs/architecture.md](docs/architecture.md).
 
 ## Packaging and release
 
 ```powershell
+# one-shot: test, build, check, signed pack, check package, SHA-256
+pwsh -File scripts/release.ps1 -KeyPath C:\code\rust\keys\mornan-chen.key
+```
+
+Or manually:
+
+```powershell
 openidea-plugin build
 openidea-plugin pack . --key <publisher-key> --publisher mornan-chen
-openidea-plugin check mornan-chen.xidl-0.1.0.oiplugin
+openidea-plugin check mornan-chen.xidl-<version>.oiplugin
+Get-FileHash mornan-chen.xidl-<version>.oiplugin -Algorithm SHA256
 ```
 
 The signing key is not part of this repository and must never be committed.
+Release checklist (tag, GitHub Release asset, registry PR) is described in
+[AGENTS.md](AGENTS.md#release--marketplace-publication).
 
 ## Known limitations
 

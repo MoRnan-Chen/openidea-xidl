@@ -1,0 +1,25 @@
+version "2.0"
+
+@server "public"
+@dir "admin/activity"
+endpoints {
+    @summary "取消活动"
+    @name "admin_activity_cancel"
+    post /`tcg-server`/admin/activity/cancel
+    . admin_activity_cancel_req
+    204;
+}
+
+// 取消活动请求（两字段均必填）
+schema admin_activity_cancel_req {
+    @desc "活动 id"
+    id: int64,
+    @desc "取消原因"
+    @noescape cancel_reason: string,
+}
+
+schema activity_opt_log_item {
+    @desc "操作记录 id"
+    id: int64,
+    result: opt_result,
+}

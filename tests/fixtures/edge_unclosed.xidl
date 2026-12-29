@@ -1,0 +1,4 @@
+version "2.0"
+schema broken {
+    name: "未闭合字符串
+    other: string

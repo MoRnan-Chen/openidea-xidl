@@ -1,6 +1,28 @@
 //! OpenIDEA plugin: XIDL language support.
+//!
+//! `XidlPlugin` is the single integration point with the OpenIDEA host. The
+//! language implementation is split into small modules:
+//!
+//! - [`lexer`] / [`text`]: tokenization and token text helpers (UTF-8 byte ranges)
+//! - [`schema`]: schema declaration collection and the `xidl#schema#<name>` key
+//! - [`highlight`]: context-aware classification and highlight tokens
+//! - [`outline`] / [`folding`]: structure outline and brace folding
+//! - [`index`]: document indexer edges (definitions / references)
+//! - [`include`]: `include { "..." }` parsing and path resolution
+//! - [`project_files`]: the only module that calls the OpenIDEA host
+//! - [`navigation`] / [`links`]: definition targets and document links
 
-mod xidl;
+mod folding;
+mod highlight;
+mod include;
+mod index;
+mod lexer;
+mod links;
+mod navigation;
+mod outline;
+mod project_files;
+mod schema;
+mod text;
 
 use openidea_plugin::indexing::{Document as IndexDocument, DocumentIndexer, Edges};
 use openidea_plugin::language_features::{DocumentLink, LanguageFeatures};
@@ -8,6 +30,7 @@ use openidea_plugin::providers::{Document as ProviderDocument, Providers};
 use openidea_plugin::syntax::{Fold, Symbol, SyntaxProvider, Token};
 use openidea_plugin::{Error, Invocation, Location, Plugin, Position, register_plugin};
 
+/// The OpenIDEA plugin type. One instance lives for the plugin's Wasm instance.
 #[derive(Default)]
 pub struct XidlPlugin;
 
@@ -24,33 +47,33 @@ impl Plugin for XidlPlugin {
 
 impl SyntaxProvider for XidlPlugin {
     fn highlights(&mut self, _language: &str, text: &str) -> Vec<Token> {
-        xidl::highlights(text)
+        highlight::highlights(text)
     }
 
     fn outline(&mut self, _language: &str, text: &str) -> Vec<Symbol> {
-        xidl::outline(text)
+        outline::outline(text)
     }
 
     fn folding(&mut self, _language: &str, text: &str) -> Vec<Fold> {
-        xidl::folding(text)
+        folding::folding(text)
     }
 }
 
 impl Providers for XidlPlugin {
     fn definition(&mut self, doc: &ProviderDocument, at: Position) -> Vec<Location> {
-        xidl::definition_locations(doc, at)
+        navigation::definition_locations(doc, at)
     }
 }
 
 impl DocumentIndexer for XidlPlugin {
     fn index(&mut self, doc: &IndexDocument) -> Edges {
-        xidl::index_document(doc)
+        index::index_document(doc)
     }
 }
 
 impl LanguageFeatures for XidlPlugin {
     fn document_links(&mut self, doc: &ProviderDocument) -> Vec<DocumentLink> {
-        xidl::document_links(doc)
+        links::document_links(doc)
     }
 }
 

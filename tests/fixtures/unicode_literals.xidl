@@ -1,0 +1,10 @@
+version "2.0"
+
+// 中文注解与多字节字符测试 😀
+@desc "活动奖励 🎁 富文本，不做 HTML 转义"
+schema demo_item {
+    @desc "名称"
+    name: string
+    @desc "数量 🎉"
+    count: int64
+}
