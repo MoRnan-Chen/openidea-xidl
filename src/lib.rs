@@ -11,7 +11,10 @@
 //! - [`include`]: `include { "..." }` parsing and path resolution
 //! - [`project_files`]: the only module that calls the OpenIDEA host
 //! - [`navigation`] / [`links`]: definition targets and document links
+//! - [`completion`]: completion for annotations, keywords, types, middleware
+//!   names and `include` paths
 
+mod completion;
 mod folding;
 mod highlight;
 mod include;
@@ -26,7 +29,7 @@ mod text;
 
 use openidea_plugin::indexing::{Document as IndexDocument, DocumentIndexer, Edges};
 use openidea_plugin::language_features::{DocumentLink, LanguageFeatures};
-use openidea_plugin::providers::{Document as ProviderDocument, Providers};
+use openidea_plugin::providers::{CompletionItem, Document as ProviderDocument, Providers};
 use openidea_plugin::syntax::{Fold, Symbol, SyntaxProvider, Token};
 use openidea_plugin::{Error, Invocation, Location, Plugin, Position, register_plugin};
 
@@ -60,6 +63,16 @@ impl SyntaxProvider for XidlPlugin {
 }
 
 impl Providers for XidlPlugin {
+    fn completion(
+        &mut self,
+        doc: &ProviderDocument,
+        at: Position,
+        trigger: Option<&str>,
+    ) -> Vec<CompletionItem> {
+        let project = project_files::HostProjectFiles::for_document(&doc.path);
+        completion::completions(doc, at, trigger, &project)
+    }
+
     fn definition(&mut self, doc: &ProviderDocument, at: Position) -> Vec<Location> {
         navigation::definition_locations(doc, at)
     }

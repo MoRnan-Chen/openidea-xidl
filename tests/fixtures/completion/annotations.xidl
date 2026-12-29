@@ -1,0 +1,27 @@
+version "2.0"
+
+@server "public"
+@middleware_replace_map {"auth:admin_auth", "cors:cors"}
+@dir "admin/mask"
+endpoints {
+    @summary "解密密文"
+    @name "text_decrypt"
+    get /act/admin/secret_text/decrypt
+    . text_decrypt_req
+    200 text_decrypt_resp
+    ;
+}
+
+// 取消活动请求（两字段均必填）
+schema text_decrypt_req {
+    @desc "请求 id"
+    id: int64,
+    @noescape cancel_reason: string,
+    @tags {"后台/加密解密模块"}
+    display_name: string,
+}
+
+schema text_decrypt_resp {
+    @desc "结果"
+    result: string,
+}

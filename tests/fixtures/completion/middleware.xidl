@@ -1,0 +1,20 @@
+version "2.0"
+
+// 中间件声明（脱敏夹具）
+@server "public"
+middleware admin_auth
+
+@server "public"
+middleware app_auth
+
+@server "public"
+middleware sign
+
+@middleware_replace_map {"auth:admin_auth", "cors:cors"}
+@middlewares {"sign"}
+endpoints {
+    @summary "示例端点"
+    @name "sample_get"
+    get /sample/get
+    204;
+}
