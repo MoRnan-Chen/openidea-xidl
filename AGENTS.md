@@ -5,9 +5,9 @@ Guidance for AI coding agents working on this repository.
 ## Project overview
 
 - **What it is:** an [OpenIDEA](https://openidea.sh) language plugin for `.xidl` files — a go-zero `.api`-style interface description language.
-- **What it does:** syntax highlighting, document outline, code folding, schema-definition indexing and go-to-definition, plus `.xidl` file icons and a plugin icon.
+- **What it does:** syntax highlighting, completion (annotations, keyword snippets, built-in types, middleware names, `include` paths), document outline, code folding, schema-definition indexing and go-to-definition, plus `.xidl` file icons and a plugin icon.
 - **How it runs:** Rust compiled to a WebAssembly component (`wasm32-wasip2`), executed by OpenIDEA's wasmtime-based plugin host. No native code, no network, no subprocesses.
-- **Structure (since 0.2.0):** one crate, one WASM component, small layered modules under `src/`. See `docs/architecture.md` for the dependency rules — read it before changing module boundaries.
+- **Structure (since 0.2.0, completion added in 0.3.0):** one crate, one WASM component, small layered modules under `src/`. See `docs/architecture.md` for the dependency rules — read it before changing module boundaries.
 
 ## Repository layout
 
@@ -24,17 +24,25 @@ Guidance for AI coding agents working on this repository.
 | `src/folding.rs` | Brace folding via SDK `bracket_folds`. |
 | `src/index.rs` | `DocumentIndexer` edges: definitions and references (UTF-16 positions). |
 | `src/include.rs` | `include { "..." }` parsing and `resolve_include()` path normalization. |
-| `src/project_files.rs` | `ProjectFiles` port — **the only module that calls `openidea_plugin::host`**; real impl `HostProjectFiles`. |
+| `src/project_files.rs` | `ProjectFiles` port — **the only module that calls `openidea_plugin::host`**; real impl `HostProjectFiles` (`exists`, `find_files`, `search_text`). |
 | `src/navigation.rs` | Definition decisions: include target → schema declaration name itself → same-file type reference fallback. |
 | `src/links.rs` | `document_links`: include targets that exist in the project. |
+| `src/completion/mod.rs` | `Providers::completion` orchestration: classify caret, call annotation/keyword/type/include/middleware builders, dedup. |
+| `src/completion/context.rs` | Caret-context classification (`Site`) and replacement byte ranges; tolerant of unclosed strings; no host calls. |
+| `src/completion/annotations.rs` | Annotation catalogue with snippet templates (`label` `@name`, `filter_text` name, insert text without `@`). |
+| `src/completion/keywords.rs` | Keyword / HTTP-verb / built-in-type items and snippets from the lexer tables. |
+| `src/completion/include_paths.rs` | Project `.xidl` paths relative to the document, prefix filtering, self exclusion, `MAX_ITEMS`; quote-keeping replacement. |
+| `src/completion/middleware.rs` | `middleware <name>` declaration parsing and `@middlewares` / `@middleware_replace_map` value completion. |
 | `languages/xidl.toml` | Language definition: `.xidl` extension, `//` line comments, indentation and bracket pairing. |
 | `icons/plugin.svg` | Plugin icon (Settings › Plugins and marketplace), ≤ 16 KiB. |
 | `icons/xidl.svg` | `.xidl` file icon contributed through `[[contributes.fileIcons]]`. |
 | `tests/fixtures/` | Committed, sanitised `.xidl` samples used by unit/integration tests. |
 | `tests/navigation_test.rs` | Host integration tests through `MockHost` using only `XidlPlugin` public traits. |
+| `tests/completion_test.rs` | MockHost integration tests for `Providers::completion` (annotations, keywords/types, `include` paths, middleware, UTF-16 ranges, degradation). |
+| `tests/fixtures/` | Committed, sanitised `.xidl` samples used by unit/integration tests, including `completion/annotations.xidl`, `completion/middleware.xidl`, `completion/include.xidl`. |
 | `tests/corpus_audit.rs` | Optional audit over a real corpus; runs only when `XIDL_CORPUS_ROOT` is set. |
 | `docs/architecture.md` | Layering, dependency rules, data flow, coordinate/key contracts, testing map. |
-| `docs/adr/` | Architecture decision records (0001 single crate, 0002 project-files port, 0003 coordinates & keys). |
+| `docs/adr/` | Architecture decision records (0001 single crate, 0002 project-files port, 0003 coordinates & keys, 0004 completion module/port). |
 | `scripts/verify.ps1`, `scripts/verify.sh` | Local gate mirroring CI: fmt check, clippy -D warnings, test, build, check, wasm size budget. |
 | `scripts/release.ps1` | One-shot release packaging: test → build → check → signed pack → check package → SHA-256 + next steps. |
 | `.github/workflows/ci.yml` | CI: fmt, clippy, test, build, check, wasm size budget. |
@@ -85,6 +93,8 @@ Development loop: `openidea-plugin build`, then either `openidea-plugin link` (f
 - Keep all token ranges non-overlapping and within the document; the host drops invalid/overlapping tokens.
 - The highlighter classifies comments and strings first, then assigns types/properties/keywords by context (`schema`, `endpoints`, `cmd`, `include`, query `? { ... }`, path parameters). Any change to `highlight.rs` must keep the existing tests and the corpus audit (517 files / 2391 defs / 3840 refs / 471 includes on the reference corpus) green.
 - Navigation decisions must stay testable through the `ProjectFiles` port (`navigation.rs`/`links.rs` tests use `NoFiles`/`FixedFiles`); only `project_files.rs` may call `openidea_plugin::host`.
+- Completion logic (`src/completion/*`) receives `&dyn ProjectFiles` too: pure context/table/path/middleware helpers are unit-tested with in-memory substitutes (`NoProject`, `TestFiles`, `SearchProject`); `find_files`/`search_text` failures degrade to empty/current-document results. `completion_test.rs` drives `XidlPlugin.completion` through `MockHost` (`open_editor`, `add_file`, `on_search`).
+- Completion items: annotations show `label` `@name`, use `filter_text = name` and insert text without the leading `@`, replacing only the typed prefix after `@`; keyword/verb snippets start with the keyword and use `$1`/`${1:…}`/`$0`; include items replace the whole string content and keep quotes; middleware replace-map completion is only offered after a colon. The WASM size budget is tight (306,090 bytes): optional per-item `detail`/`sort_text` strings were intentionally omitted, so do not add back long static text without measuring `openidea-plugin build`.
 - Schema keys: always `schema_key(name)` / `SCHEMA_KEY_PREFIX` from `src/schema.rs`; anchors use UTF-16 line/column (`openidea_plugin::text::position`), syntax tokens use UTF-8 byte offsets.
 
 ## Code principles

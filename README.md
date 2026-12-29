@@ -1,6 +1,6 @@
 # XIDL Support for OpenIDEA
 
-An [OpenIDEA](https://openidea.sh) language plugin for `.xidl` files — a go-zero `.api`-style interface description language. It adds syntax highlighting, structure outline, folding, schema navigation and file icons so `.xidl` files are comfortable to read and navigate in OpenIDEA.
+An [OpenIDEA](https://openidea.sh) language plugin for `.xidl` files — a go-zero `.api`-style interface description language. It adds syntax highlighting, completion, structure outline, folding, schema navigation and file icons so `.xidl` files are comfortable to read and write in OpenIDEA.
 
 ## Features
 
@@ -12,6 +12,26 @@ An [OpenIDEA](https://openidea.sh) language plugin for `.xidl` files — a go-ze
   - Field and parameter names (`name:`, `name?:`)
 - **Structure outline**: `schema`, `cmd`, and every `@name` endpoint inside `endpoints { … }`
 - **Code folding**: `{ … }` blocks
+- **Completion** (`providers#completion`, since 0.3.0)
+  - **Annotations**: type `@` (or a prefix such as `@de`) to get XIDL annotations —
+    `@desc`, `@summary`, `@name`, `@tags`, `@column`, `@title`, `@noescape`, `@dir`,
+    `@middleware_replace_map`, `@type`, `@server`, `@middlewares`, `@table`, `@gotags`,
+    `@omitempty`, `@pflagenv`, `@format`, `@deprecated`, `@escape`. Accepting inserts the
+    annotation with a parameter template (snippet placeholders) and does not double the `@`.
+  - **Keywords and code snippets**: `version`, `include`, `schema`, `endpoints`, `cmd`, `def`,
+    `middleware` and HTTP verbs (`get`/`post`/…), filtered by context (top level vs.
+    `endpoints`, type positions) — accepting inserts a declaration/route skeleton with
+    `$1`/`${1:name}`/`$0` placeholders. Built-in types are offered in type positions.
+  - **Middleware names**: inside `@middlewares { "…" }` and after the colon in
+    `@middleware_replace_map { "slot:…" }`, offers names declared as `middleware <name>` in
+    the current document and in the open project (via project text search; degrades to the
+    current document if search is unavailable).
+  - **`include` paths**: inside `include { "…" }`, offers `.xidl` files of the open project as
+    paths relative to the current document directory (excluding the document itself, filtered
+    by the typed prefix), replacing the string content while keeping the quotes.
+  - Note: `@` is an auto-trigger character, but a plain `"` is not one for XIDL documents in
+    OpenIDEA 0.1.63. Inside `include { "" }` press `Ctrl+Space`, or type the first path
+    letters (`co`, `shar`, `shared/im`) for the list to open automatically.
 - **Go to definition**
   - Cross-file: `schema` definitions and type references (field types, query parameters, path parameters, request/response types) are published through `documentIndexers`; `Ctrl+B` / `Ctrl+Click` jumps to the declaration, and Find Usages / Rename work as well
   - `Ctrl+B` / `Ctrl+Click` on a `schema` declaration name shows its usages (including the indexed references) instead of reporting a missing language server
@@ -32,7 +52,7 @@ The plugin requests exactly one capability:
 
 | Capability | Risk | Why it is needed |
 | --- | --- | --- |
-| `project.read` | Low | The document indexer and `include` navigation read `.xidl` files inside the open project. No network, filesystem-outside-project or process capabilities are requested. |
+| `project.read` | Low | The document indexer and `include` navigation read `.xidl` files inside the open project; completion uses it for project `.xidl` paths and middleware declarations (`find_files` / `search_text`). No network, filesystem-outside-project or process capabilities are requested. |
 
 ## Development
 
@@ -101,13 +121,22 @@ src/
   project_files.rs         # ProjectFiles port — the only module calling the host
   navigation.rs            # definition targets (include / schema name / same-file fallback)
   links.rs                 # document-links for include targets
+  completion/
+    mod.rs                 # caret-driven completion orchestration (Providers::completion)
+    context.rs             # caret context classification + replacement ranges
+    annotations.rs         # @ annotation catalogue and templates
+    keywords.rs            # keywords / HTTP verbs / built-in types
+    include_paths.rs       # project .xidl paths relative to the current document
+    middleware.rs          # middleware declarations + @middlewares / @middleware_replace_map values
 tests/
   fixtures/                # committed, sanitised .xidl samples used by tests
-  navigation_test.rs       # MockHost integration tests
+  navigation_test.rs       # MockHost integration tests (definition, links, index, syntax)
+  completion_test.rs       # MockHost integration tests for completion
   corpus_audit.rs          # optional real-corpus audit (XIDL_CORPUS_ROOT)
 docs/
   architecture.md          # layers, dependency rules, contracts
-  adr/                     # 0001 single crate, 0002 project-files port, 0003 coordinates/keys
+  adr/                     # 0001 single crate, 0002 project-files port, 0003 coordinates/keys,
+                           # 0004 completion as pure module + extended port
 scripts/
   verify.ps1 / verify.sh   # local gate mirroring CI
   release.ps1              # signed pack + SHA-256 + next steps
@@ -141,9 +170,11 @@ Release checklist (tag, GitHub Release asset, registry PR) is described in
 
 ## Known limitations
 
-- Syntax-level highlighting plus text-based schema indexing; no full semantic validation, completion or diagnostics.
+- Syntax-level highlighting plus text-based schema indexing; no full semantic validation or diagnostics.
+- Completion is caret-context based and intentionally conservative: it covers annotations, declarations/keywords, built-in types, middleware names in the two middleware annotations, and `include` paths; schema/field/query-parameter name completion is not included yet.
+- A plain `"` is not an auto-trigger character for XIDL in OpenIDEA 0.1.63, so `include { "" }` opens its list on `Ctrl+Space` or after typing a path prefix.
 - When the same `schema` name is defined in several projects, navigation follows the host's module-priority resolution and shows a picker if several targets remain.
-- `include` navigation requires the target file to be inside the currently open project.
+- `include` navigation and completion require the target file to be inside the currently open project.
 
 ## License
 

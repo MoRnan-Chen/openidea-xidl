@@ -4,6 +4,60 @@ All notable changes to the XIDL Support plugin are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-29
+
+### Added
+
+- **Completion provider** (`completion` kind in `[[contributes.providers]]`,
+  `Providers::completion`): caret context drives annotations, keywords/types,
+  middleware names and `include` paths, without adding a capability (`project.read`
+  only; no language server).
+- `@` annotation completion: `@desc`, `@summary`, `@name`, `@tags`, `@column`,
+  `@title`, `@noescape`, `@dir`, `@middleware_replace_map`, `@type`, `@server`,
+  `@middlewares`, `@table`, `@gotags`, `@omitempty`, `@pflagenv`, `@format`,
+  `@deprecated`, `@escape` with snippet templates. The `@` already typed is kept;
+  only the name prefix after it is replaced.
+- Keyword and HTTP-verb snippets (`version`, `include`, `schema`, `endpoints`,
+  `cmd`, `def`, `middleware`, `get`/`post`/…), filtered by context (top level vs.
+  `endpoints`, type positions) and built-in type completion in type positions.
+- Middleware-name completion inside `@middlewares { "…" }` and after the colon in
+  `@middleware_replace_map { "slot:…" }`; names come from `middleware <name>`
+  declarations in the current document and in the open project (host
+  `ProjectFiles::search_text`, degrading to the current document).
+- `include { "…" }` path completion from project `.xidl` files
+  (`ProjectFiles::find_files`): relative to the current document directory,
+  `/`-separated, prefix-filtered, self excluded, up to 200 items; accepting
+  replaces the string content and keeps the quotes (an unclosed string gets a
+  closing quote).
+- `ProjectFiles` port extended with read-only `find_files` and `search_text`;
+  `project_files` remains the only host-calling module.
+- New `src/completion/` modules, `tests/completion_test.rs` MockHost integration
+  tests and `tests/fixtures/completion/` fixtures; `docs/adr/0004-completion-module.md`.
+
+### Changed
+
+- `plugin.toml` provider kinds: `["completion", "definition", "document-links"]`;
+  `description` mentions completion.
+- Release profile uses `opt-level = "z"` and one codegen unit to stay under the
+  WASM size budget: `dist/plugin.wasm` is 305,385 bytes (0.2.0: 278,600 bytes;
+  budget 306,090).
+- Test count: 82 library unit tests + 7 completion MockHost tests + 7 navigation
+  MockHost tests + 1 optional corpus audit.
+
+### Notes / known limitations
+
+- OpenIDEA 0.1.63 auto-triggers on `@` but not on `"` in plain XIDL documents:
+  in `include { "" }` the list opens on `Ctrl+Space` or after typing path letters.
+- `@middleware_replace_map` slot (left of the colon) completion is not offered;
+  only middleware names after the colon.
+- If project text search fails or is unavailable, middleware completion degrades
+  to declarations in the current document. If project file listing is unavailable,
+  `include` path completion returns no items.
+- Completion items carry `label`, `kind`, `insert_text`, `snippet`, `replace` and
+  `filter_text` where needed (annotations); optional per-item `detail` strings are
+  omitted to keep the WASM within budget.
+- Real-corpus audit unchanged: `517 files, 2391 defs, 3840 refs, 471 includes`.
+
 ## [0.2.0] - 2026-12-29
 
 Internal engineering refactoring with **no user-visible behavior change**.

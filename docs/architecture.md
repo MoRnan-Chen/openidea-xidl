@@ -8,15 +8,19 @@ exactly one capability: `project.read`.
 ## Layering
 
 ```
-                     ┌──────────────────────────────────────────────┐
- OpenIDEA host ──►   │ src/lib.rs: XidlPlugin (trait forwarding)     │
-                     └───┬───────────────┬───────────────┬──────────┘
+                     ┌──────────────────────────────────────────────────────────────┐
+ OpenIDEA host ──►   │ src/lib.rs: XidlPlugin (trait forwarding)                     │
+                     └───┬───────────────┬───────────────┬──────────┬─────────────┘
                          │syntax         │documentIndexer │definition/document-links
-                         ▼               ▼               ▼
-                    highlight.rs      index.rs       navigation.rs / links.rs
-                    lexer.rs ─►       lexer+highlight   include.rs + project_files
-                    outline.rs        + schema.rs       + schema.rs + lexer
-                    folding.rs
+                         ▼               ▼               ▼                        │ completion
+                    highlight.rs      index.rs       navigation.rs / links.rs     ▼
+                    lexer.rs ─►       lexer+highlight   include.rs + project_files│ completion/mod.rs
+                    outline.rs        + schema.rs       + schema.rs + lexer       │ context.rs
+                    folding.rs                                                    │ annotations.rs
+                                                                                  │ keywords.rs
+                                                                                  │ include_paths.rs
+                                                                                  │ middleware.rs
+                                                                                  │ (ProjectFiles port)
 ```
 
 Dependency rules (one direction only; enforced by review):
@@ -26,15 +30,17 @@ Dependency rules (one direction only; enforced by review):
 | helpers | `text`, `lexer` | std only (`text` uses `lexer` token types) | any other crate module, `openidea_plugin` types except `syntax::Highlight`/`Token` |
 | language logic | `schema`, `highlight`, `outline`, `folding`, `index`, `include` | `lexer`, `text`, `schema`, SDK data types | `lib`, `navigation`, `links`, `project_files`, `openidea_plugin::host` |
 | navigation | `navigation`, `links` | `include`, `schema`, `highlight`, `lexer`, `text`, `project_files`, SDK types | `lib`, `index`, `openidea_plugin::host` directly |
+| completion | `completion` (`mod`, `context`, `annotations`, `keywords`, `include_paths`, `middleware`) | `lexer`, `text`, `project_files` (the `ProjectFiles` trait only), SDK data types (`providers`, `text::position/offset`) | `lib`, `navigation`, `links`, `openidea_plugin::host` directly |
 | host port | `project_files` | `openidea_plugin::host` | all other crate modules |
 | integration | `lib` | all modules + SDK traits | — |
 
 No module forms a cycle. `project_files` is the **only** place that calls
-`openidea_plugin::host` (`host::project_of(...).exists(...)`); every other
-module either is a pure function over text/tokens or receives a
-`&dyn ProjectFiles` port. This keeps navigation and links testable without a
-running IDE (see `src/navigation.rs` / `src/links.rs` tests with in-memory
-`NoFiles` / `FixedFiles` substitutes).
+`openidea_plugin::host` (`host::project_of(...).exists(...)`,
+`.find_files(...)`, `.search_text(...)`); every other module either is a pure
+function over text/tokens or receives a `&dyn ProjectFiles` port. This keeps
+navigation, links and completion testable without a running IDE (see the
+in-memory substitutes in `src/navigation.rs`, `src/links.rs` and
+`src/completion/*`).
 
 ## Modules
 
@@ -48,9 +54,15 @@ running IDE (see `src/navigation.rs` / `src/links.rs` tests with in-memory
 | `folding` | `{ ... }` folds via SDK `bracket_folds`. | `folding` |
 | `index` | Document indexer edges: `definitions` and `references` anchors (UTF-16 line/column). References are non-builtin `Highlight::Type` tokens; the declaration index itself is excluded. | `index_document` |
 | `include` | Parse `include { "…" }` string literals and normalize relative paths (`\`/`/`, `.`, `..`). | `include_strings`, `resolve_include` |
-| `project_files` | Host port for project-scoped existence checks. | `trait ProjectFiles`, `HostProjectFiles` |
+| `project_files` | Host port for project-scoped existence checks and read-only completion queries. | `trait ProjectFiles` (`exists`, `find_files`, `search_text`), `HostProjectFiles` |
 | `navigation` | Definition target decisions: include target (if exists) → schema declaration name itself (editor then offers Find Usages) → same-file type reference fallback. | `definition_locations`, `definition_locations_with`, `schema_definition_name_at`, `same_file_schema_reference_at` |
 | `links` | `document-links`: `include` targets that exist in the open project become clickable links. | `document_links`, `document_links_with` |
+| `completion/mod.rs` | `Providers::completion`: convert `Position` with `text::offset`, classify the caret, dispatch to the item builders, dedup. | `completions`, `items_at`, `apply_item` (test helper) |
+| `completion/context.rs` | Tolerant forward scan to the caret: annotation / keyword / type / include-string / middleware-string contexts and replacement byte ranges. Unclosed strings end at the line end; comments/strings/backticks/numbers yield `Site::None`. | `Site`, `KeywordScope`, `context_at` |
+| `completion/annotations.rs` | Annotation catalogue (`@desc`, `@summary`, … `@escape`) with snippet templates; `label` `@name`, `filter_text` name, insert text without `@`. | `items` |
+| `completion/keywords.rs` | Top-level keyword snippets, HTTP-verb skeletons (also inside `endpoints`) and built-in types in type positions, sourced from `lexer` tables. | `keyword_items`, `type_items` |
+| `completion/include_paths.rs` | Project `.xidl` paths via `ProjectFiles::find_files("**/*.xidl", 2000)`: relative to the document directory, `/`-separated, prefix/segment filtered, self excluded, ≤ 200 items; replacement replaces string content and keeps quotes. | `items`, `items_for_files`, `relative_path`, `MAX_ITEMS` |
+| `completion/middleware.rs` | `middleware <name>` declarations from the current document plus `ProjectFiles::search_text` (`^\s*middleware\s+\S`, include `*.xidl`, limit 500); items for `@middlewares` values and the part after a colon in `@middleware_replace_map` values; degrades to the current document. | `declarations`, `declared_names`, `list_items`, `replace_items` |
 | `lib` | Plugin type + OpenIDEA traits + `register_plugin!(XidlPlugin, syntax, providers, indexing, language_features)`. | `XidlPlugin` |
 
 ## Data flow (unchanged from 0.1.x)
@@ -79,6 +91,24 @@ running IDE (see `src/navigation.rs` / `src/links.rs` tests with in-memory
   4. otherwise empty.
 - **`language-features#document-links`** (`document_links`): every `include`
   string whose resolved target exists becomes `DocumentLink { range, target }`.
+- **`providers#completion`** (`completion::completions`, since 0.3.0): receives
+  a document, a UTF-16 `Position` and an optional trigger string. Position is
+  converted with `text::offset` (invalid → empty list). `context_at` returns a
+  `Site`; builders produce `CompletionItem`s with `replace` ranges converted
+  back with `text::position`:
+  - `Annotation` (`@` + name prefix): `@desc` etc., snippet insert text without
+    the `@`, `filter_text = name`, replace only the name prefix;
+  - `Keyword` (statement boundary): declaration snippets at top level, HTTP verbs
+    in `endpoints`; `Type` (after `:`, `.`, `]`, `200`…): built-in types;
+  - `IncludePath` (inside an `include` string): project `.xidl` relative paths,
+    whole-content replacement, a closing quote added when the string is unclosed;
+  - `MiddlewareList` / `MiddlewareReplace` (inside `@middlewares` /
+    `@middleware_replace_map` values): declared middleware names; replace-map only
+    after a colon. `None` elsewhere (comments, ordinary strings, backticks).
+  Trigger strings are not relied on: manual completion and prefix-typed triggers
+  produce the same items.
+  Provider budget: ~50 ms soft / 500 ms hard; `find_files` asks for 2000 files,
+  `search_text` for 500 matches, results capped at 200 path items.
 
 ## Coordinate and key contracts (ADR 0003)
 
@@ -102,23 +132,51 @@ running IDE (see `src/navigation.rs` / `src/links.rs` tests with in-memory
   functions over committed fixtures under `tests/fixtures/`.
 - `tests/navigation_test.rs`: host integration through `openidea_plugin::mock::MockHost`
   using only the public `XidlPlugin` trait implementations.
+- `tests/completion_test.rs`: MockHost integration for `Providers::completion`:
+  annotations (ranges in UTF-16), keyword/type snippet items, `include` paths from
+  `MockHost::add_file`, middleware names from `MockHost::on_search` and the
+  degradation cases (search failure, document outside a project).
 - `tests/corpus_audit.rs`: optional audit over a real `.xidl` corpus; skipped
   with a notice unless `XIDL_CORPUS_ROOT` is set. It checks token
   ordering/range invariants and anchor ordering across every file.
 - Fixtures (`tests/fixtures/`): `highlight_sample.xidl`, `schema_graph.xidl`,
   `quoted_schema.xidl`, `activity_cancel.xidl`, `unicode_literals.xidl`,
-  `edge_comments_only.xidl`, `edge_unclosed.xidl`, and `include/` tree.
+  `edge_comments_only.xidl`, `edge_unclosed.xidl`, the `include/` tree and
+  `completion/{annotations,middleware,include}.xidl`.
+- Test counts in 0.3.0: 82 library unit tests, 7 completion MockHost tests, 7
+  navigation MockHost tests, 1 optional corpus audit.
+
+## Completion contracts (0.3.0)
+
+1. **`@` is kept in the document**: annotation items have `label` `@name`,
+   `insert_text` without the leading `@`, `replace` covering only the identifier
+   after `@`, and `filter_text` equal to the name (the editor filters by the word
+   before the caret, which never includes `@`).
+2. **Replacement ranges are UTF-16 `Range`s** computed from byte ranges with
+   `text::position`; callers pass `Position`s converted with `text::offset`.
+3. **`include` paths replace the string content, not the quotes**; an unclosed
+   string gets a closing quote appended to `insert_text`. Paths are relative to
+   the document directory, `/`-separated, and the document itself is excluded.
+4. **Middleware names come only from `middleware <name>` declaration lines**; in
+   `@middleware_replace_map` only the value after the colon is completed.
+5. **Host failures degrade**: `find_files` error/absent project → no path items;
+   `search_text` error/absent → current-document middleware declarations only.
+6. **WASM budget**: the completion catalogue/data tables are sized to stay under
+   306,090 bytes; per-item optional `detail`/`sort_text` strings are omitted
+   (0.3.0 artifact: 305,385 bytes with release `opt-level = "z"`, one codegen
+   unit).
 
 ## Build and release tooling
 
 - `.github/workflows/ci.yml` — fmt, clippy (`-D warnings`), test, build, check,
-  WASM size budget (limit 306,090 bytes; 0.1.1 baseline 278,264 bytes +10%).
+  WASM size budget (limit 306,090 bytes).
 - `scripts/verify.ps1` / `scripts/verify.sh` — same checks locally.
 - `scripts/release.ps1` — test → build → check → signed `pack` → check package →
   SHA-256; signing key path is passed via `-KeyPath` or `XIDL_KEY_PATH`, never
   stored in the repo.
 
-## Out of scope
+## Out of scope (0.3.0)
 
-A full parser / AST, diagnostics, completion, hover, formatting and additional
-capabilities are future features (0.3+), not part of the 0.2.0 refactor.
+A full parser / AST, diagnostics, hover, formatting, LSP and additional
+capabilities are not part of 0.3.0, and neither are schema/field/query-parameter
+name completion or `@middleware_replace_map` slot completion.
