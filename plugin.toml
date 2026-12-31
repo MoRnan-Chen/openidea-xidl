@@ -1,13 +1,13 @@
 id = "mornan-chen.xidl"
 name = "XIDL Support"
-version = "0.3.0"
+version = "0.4.0"
 description = "Syntax highlighting, completion, outline, folding and go-to-definition for XIDL (.xidl) files."
 authors = ["MoRnan-Chen"]
 homepage = "https://github.com/MoRnan-Chen/openidea-xidl"
 license = "MIT"
 categories = ["languages"]
 icon = "icons/plugin.svg"
-engines.openidea = "^1.26"
+engines.openidea = "^1.28"
 wasm = "dist/plugin.wasm"
 activation = ["on-language:xidl"]
 
@@ -28,3 +28,4 @@ extensions = ["xidl"]
 [[contributes.providers]]
 kinds = ["completion", "definition", "document-links"]
 languages = ["xidl"]
+triggerCharacters = ['"']

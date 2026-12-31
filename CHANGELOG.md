@@ -4,6 +4,36 @@ All notable changes to the XIDL Support plugin are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-31
+
+### Added
+
+- **`"` completion trigger inside `include`** (requires OpenIDEA with plugin API
+  1.28 provider `triggerCharacters` support): the XIDL completion provider
+  declares `"` in `[[contributes.providers]].triggerCharacters`, so typing an
+  opening quote in `include { "" }` opens the project `.xidl` path list without
+  `Ctrl+Space` or a typed prefix. The existing `@` trigger and all candidate
+  generation/replacement rules are unchanged.
+
+### Changed
+
+- **`include` candidate order**: project `.xidl` paths are sorted by file name
+  (ASCII case-insensitive), regardless of directory. Same-named files prefer
+  the current directory and then their full relative path. Up to 200 candidates
+  are selected only after filtering and sorting; each item carries a compact
+  three-digit `sort_text` for the default relevance order.
+- Minimum manifest requirement is now plugin API `^1.28` for the
+  `triggerCharacters` contribution. The runtime SDK dependency remains
+  `v0.1.63` until a tagged OpenIDEA release includes that host API.
+
+### Notes
+
+- On OpenIDEA 0.1.63/0.1.64, plugin-declared trigger characters are not
+  recognised; keep the plugin at 0.3.0 there, or press `Ctrl+Space` / type a
+  path prefix after updating. With the editor's sort-alphabetically option on,
+  the editor orders `include` paths by their full relative path instead of the
+  plugin's file-name `sort_text`.
+
 ## [0.3.0] - 2026-12-29
 
 ### Added

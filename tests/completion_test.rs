@@ -99,19 +99,23 @@ fn completion_include_paths_from_the_project() {
     let at = pos_of(body, "\"\"", 1);
     let items = XidlPlugin.completion(&doc(&host), at, None);
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-    for expected in [
-        "common.xidl",
-        "shared/image.xidl",
-        "db/banner.xidl",
-        "middleware/middleware.xidl",
-        "admin/cors.xidl",
-        "../root.xidl",
-    ] {
-        assert!(
-            labels.contains(&expected),
-            "missing {expected} in {labels:?}"
-        );
-    }
+    assert_eq!(
+        labels,
+        vec![
+            "db/banner.xidl",
+            "common.xidl",
+            "admin/cors.xidl",
+            "shared/image.xidl",
+            "shared/key_url.xidl",
+            "middleware/middleware.xidl",
+            "../root.xidl",
+        ]
+    );
+    assert!(
+        items
+            .windows(2)
+            .all(|pair| pair[0].sort_text < pair[1].sort_text)
+    );
     assert!(!labels.contains(&"tcg-server.xidl"));
 }
 
