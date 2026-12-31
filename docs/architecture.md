@@ -61,7 +61,7 @@ in-memory substitutes in `src/navigation.rs`, `src/links.rs` and
 | `completion/context.rs` | Tolerant forward scan to the caret: annotation / keyword / type / include-string / middleware-string contexts and replacement byte ranges. Unclosed strings end at the line end; comments/strings/backticks/numbers yield `Site::None`. | `Site`, `KeywordScope`, `context_at` |
 | `completion/annotations.rs` | Annotation catalogue (`@desc`, `@summary`, … `@escape`) with snippet templates; `label` `@name`, `filter_text` name, insert text without `@`. | `items` |
 | `completion/keywords.rs` | Top-level keyword snippets, HTTP-verb skeletons (also inside `endpoints`) and built-in types in type positions, sourced from `lexer` tables. | `keyword_items`, `type_items` |
-| `completion/include_paths.rs` | Project `.xidl` paths via `ProjectFiles::find_files("**/*.xidl", 2000)`: relative to the document directory, `/`-separated, prefix/segment filtered, self excluded, ≤ 200 items; replacement replaces string content and keeps quotes. | `items`, `items_for_files`, `relative_path`, `MAX_ITEMS` |
+| `completion/include_paths.rs` | Project `.xidl` paths via `ProjectFiles::find_files("**/*.xidl", 2000)`: relative to the document directory, `/`-separated, prefix/segment filtered, sorted by file name (same names prefer the current directory, then relative path), self excluded, ≤ 200 items and given numeric `sort_text`; replacement replaces string content and keeps quotes. | `items`, `items_for_files`, `relative_path`, `MAX_ITEMS` |
 | `completion/middleware.rs` | `middleware <name>` declarations from the current document plus `ProjectFiles::search_text` (`^\s*middleware\s+\S`, include `*.xidl`, limit 500); items for `@middlewares` values and the part after a colon in `@middleware_replace_map` values; degrades to the current document. | `declarations`, `declared_names`, `list_items`, `replace_items` |
 | `lib` | Plugin type + OpenIDEA traits + `register_plugin!(XidlPlugin, syntax, providers, indexing, language_features)`. | `XidlPlugin` |
 
@@ -105,8 +105,10 @@ in-memory substitutes in `src/navigation.rs`, `src/links.rs` and
   - `MiddlewareList` / `MiddlewareReplace` (inside `@middlewares` /
     `@middleware_replace_map` values): declared middleware names; replace-map only
     after a colon. `None` elsewhere (comments, ordinary strings, backticks).
-  Trigger strings are not relied on: manual completion and prefix-typed triggers
-  produce the same items.
+  In 0.4.0 the host also asks for completion on `"` in XIDL because the provider
+  declares it in `triggerCharacters` (API 1.28). Trigger strings are not relied
+  on for correctness: manual completion and prefix-typed triggers produce the
+  same items, and the context scan still decides whether candidates exist.
   Provider budget: ~50 ms soft / 500 ms hard; `find_files` asks for 2000 files,
   `search_text` for 500 matches, results capped at 200 path items.
 
@@ -143,10 +145,10 @@ in-memory substitutes in `src/navigation.rs`, `src/links.rs` and
   `quoted_schema.xidl`, `activity_cancel.xidl`, `unicode_literals.xidl`,
   `edge_comments_only.xidl`, `edge_unclosed.xidl`, the `include/` tree and
   `completion/{annotations,middleware,include}.xidl`.
-- Test counts in 0.3.0: 82 library unit tests, 7 completion MockHost tests, 7
+- Test counts in 0.4.0: 84 library unit tests, 7 completion MockHost tests, 7
   navigation MockHost tests, 1 optional corpus audit.
 
-## Completion contracts (0.3.0)
+## Completion contracts (0.4.0)
 
 1. **`@` is kept in the document**: annotation items have `label` `@name`,
    `insert_text` without the leading `@`, `replace` covering only the identifier
@@ -157,14 +159,21 @@ in-memory substitutes in `src/navigation.rs`, `src/links.rs` and
 3. **`include` paths replace the string content, not the quotes**; an unclosed
    string gets a closing quote appended to `insert_text`. Paths are relative to
    the document directory, `/`-separated, and the document itself is excluded.
+   Candidates are sorted by file name (ASCII case-insensitive); same-named files
+   prefer the current directory, then their relative path. The sorted order is
+   carried to the host as a compact numeric `sort_text` (up to three digits for
+   200 items).
 4. **Middleware names come only from `middleware <name>` declaration lines**; in
    `@middleware_replace_map` only the value after the colon is completed.
 5. **Host failures degrade**: `find_files` error/absent project → no path items;
    `search_text` error/absent → current-document middleware declarations only.
 6. **WASM budget**: the completion catalogue/data tables are sized to stay under
-   306,090 bytes; per-item optional `detail`/`sort_text` strings are omitted
-   (0.3.0 artifact: 305,385 bytes with release `opt-level = "z"`, one codegen
-   unit).
+   306,090 bytes; per-item optional `detail` strings are omitted and `sort_text`
+   is only the compact numeric rank for `include` items (0.4.0 artifact:
+   305,732 bytes with release `opt-level = "z"`, one codegen unit).
+7. **Provider trigger characters**: the XIDL completion provider declares `"` in
+   `[[contributes.providers]].triggerCharacters` (API 1.28). Older hosts reject
+   the field; typing `"` then needs `Ctrl+Space` or a path prefix as in 0.3.0.
 
 ## Build and release tooling
 
@@ -175,8 +184,8 @@ in-memory substitutes in `src/navigation.rs`, `src/links.rs` and
   SHA-256; signing key path is passed via `-KeyPath` or `XIDL_KEY_PATH`, never
   stored in the repo.
 
-## Out of scope (0.3.0)
+## Out of scope (0.4.0)
 
 A full parser / AST, diagnostics, hover, formatting, LSP and additional
-capabilities are not part of 0.3.0, and neither are schema/field/query-parameter
+capabilities are not part of 0.4.0, and neither are schema/field/query-parameter
 name completion or `@middleware_replace_map` slot completion.
