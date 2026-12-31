@@ -2,8 +2,9 @@
 //!
 //! Paths come from the host project through [`ProjectFiles`] (no host call
 //! here). They are turned into paths relative to the document's directory,
-//! filtered by the prefix typed inside the string, and offered as plain-text
-//! insertions that replace the string content while keeping the quotes.
+//! filtered by the prefix typed inside the string, sorted by file name, and
+//! offered as plain-text insertions that replace the string content while
+//! keeping the quotes.
 
 use openidea_plugin::Range;
 use openidea_plugin::providers::{CompletionItem, CompletionKind};
@@ -42,7 +43,7 @@ pub(crate) fn items_for_files(
     replace: Range,
 ) -> Vec<CompletionItem> {
     let lowered = typed.to_ascii_lowercase();
-    let mut candidates: Vec<(u8, u8, String)> = Vec::new();
+    let mut candidates: Vec<String> = Vec::new();
     for file in files {
         if !has_xidl_extension(file) || same_path(file, doc_path) {
             continue;
@@ -51,34 +52,49 @@ pub(crate) fn items_for_files(
             continue;
         };
         let rel_lower = rel.to_ascii_lowercase();
-        let Some(kind) = prefix_match(&rel_lower, &lowered) else {
+        if prefix_match(&rel_lower, &lowered).is_none() {
             continue;
-        };
-        let same_dir = if rel.starts_with("../") { 1 } else { 0 };
-        candidates.push((kind, same_dir, rel));
+        }
+        candidates.push(rel);
     }
-    candidates.sort_by(|a, b| {
-        (a.0, a.1, &a.2)
-            .cmp(&(b.0, b.1, &b.2))
-            .then_with(|| a.2.cmp(&b.2))
-    });
-    candidates.dedup_by(|a, b| a.2 == b.2);
+    candidates.sort_by(|a, b| compare_paths(a, b));
+    candidates.dedup();
 
     candidates
         .into_iter()
         .take(MAX_ITEMS)
-        .map(|(_, _, rel)| {
+        .enumerate()
+        .map(|(index, rel)| {
             let mut item = CompletionItem::new(&rel, CompletionKind::File);
             item.insert_text = if closed { rel } else { format!("{rel}\"") };
             item.snippet = false;
             item.replace = Some(replace);
+            item.sort_text = Some(format!("{index:03}"));
             item
         })
         .collect()
 }
 
-/// 0 = relative path starts with the typed prefix; 1 = a path segment starts with
-/// it (only when the typed prefix contains no `/`). `None` = no match.
+/// Sort by file name first, ignoring ASCII case. Same-named files prefer the
+/// document's directory, then follow the full relative path.
+fn compare_paths(a: &str, b: &str) -> std::cmp::Ordering {
+    let a_name = a.rsplit('/').next().unwrap_or(a);
+    let b_name = b.rsplit('/').next().unwrap_or(b);
+    a_name
+        .to_ascii_lowercase()
+        .cmp(&b_name.to_ascii_lowercase())
+        .then_with(|| {
+            let a_current = !a.contains('/');
+            let b_current = !b.contains('/');
+            b_current.cmp(&a_current)
+        })
+        .then_with(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
+        .then_with(|| a.cmp(b))
+}
+
+/// Whether the relative path matches the typed prefix: either the whole
+/// relative path starts with it, or (without a `/` in the prefix) a path
+/// segment does. Matching is case-insensitive.
 fn prefix_match(rel_lower: &str, typed_lower: &str) -> Option<u8> {
     if typed_lower.is_empty() {
         return Some(0);
@@ -220,10 +236,14 @@ mod tests {
         assert!(items.iter().all(|i| !i.insert_text.contains('\\')));
         assert!(items.iter().all(|i| !i.label.contains('\\')));
         let first = &items[0];
+        assert_eq!(first.label, "db/banner.xidl");
         assert_eq!(first.kind, Some(CompletionKind::File));
         assert!(!first.snippet);
         assert_eq!(first.replace, Some(range()));
         assert_eq!(first.insert_text, first.label);
+        assert!(items.windows(2).all(|pair| {
+            pair[0].sort_text.as_deref().unwrap() < pair[1].sort_text.as_deref().unwrap()
+        }));
     }
 
     #[test]
@@ -257,17 +277,48 @@ mod tests {
     }
 
     #[test]
-    fn same_directory_candidates_sort_first() {
+    fn file_names_sort_first_regardless_of_directory() {
         let items = items_for_files(&files(), DOC, "", true, range());
-        let labels = labels(&items);
-        let common = labels.iter().position(|l| *l == "common.xidl").unwrap();
-        let nested = labels
-            .iter()
-            .position(|l| *l == "shared/image.xidl")
-            .unwrap();
-        let root = labels.iter().position(|l| *l == "../root.xidl").unwrap();
-        assert!(common < nested);
-        assert!(nested < root);
+        assert_eq!(
+            labels(&items),
+            vec![
+                "db/banner.xidl",
+                "common.xidl",
+                "admin/cors.xidl",
+                "healthz.xidl",
+                "shared/image.xidl",
+                "shared/key_url.xidl",
+                "middleware/middleware.xidl",
+                "../root.xidl",
+            ]
+        );
+        assert_eq!(items[0].sort_text.as_deref(), Some("000"));
+        assert_eq!(items.last().unwrap().sort_text.as_deref(), Some("007"));
+    }
+
+    #[test]
+    fn same_file_name_prefers_the_current_directory_then_relative_path() {
+        let files = [
+            "/project/spec/admin/common.xidl".to_string(),
+            "/project/common.xidl".to_string(),
+            "/project/spec/common.xidl".to_string(),
+        ];
+        let items = items_for_files(&files, DOC, "", true, range());
+        assert_eq!(
+            labels(&items),
+            vec!["common.xidl", "../common.xidl", "admin/common.xidl"]
+        );
+    }
+
+    #[test]
+    fn file_name_sort_ignores_ascii_case() {
+        let files = [
+            "/project/spec/zeta.xidl".to_string(),
+            "/project/spec/Alpha.xidl".to_string(),
+            "/project/spec/beta.xidl".to_string(),
+        ];
+        let items = items_for_files(&files, DOC, "", true, range());
+        assert_eq!(labels(&items), vec!["Alpha.xidl", "beta.xidl", "zeta.xidl"]);
     }
 
     #[test]
@@ -316,6 +367,9 @@ mod tests {
             .collect();
         let items = items_for_files(&many, DOC, "", true, range());
         assert_eq!(items.len(), MAX_ITEMS);
+        assert_eq!(items[0].label, "f000.xidl");
+        assert_eq!(items[199].label, "f199.xidl");
+        assert_eq!(items[199].sort_text.as_deref(), Some("199"));
         let dup = [
             "/project/spec/common.xidl".to_string(),
             "/project/spec/common.xidl".to_string(),
