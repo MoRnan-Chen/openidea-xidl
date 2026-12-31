@@ -42,7 +42,7 @@ Guidance for AI coding agents working on this repository.
 | `tests/fixtures/` | Committed, sanitised `.xidl` samples used by unit/integration tests, including `completion/annotations.xidl`, `completion/middleware.xidl`, `completion/include.xidl`. |
 | `tests/corpus_audit.rs` | Optional audit over a real corpus; runs only when `XIDL_CORPUS_ROOT` is set. |
 | `docs/architecture.md` | Layering, dependency rules, data flow, coordinate/key contracts, testing map. |
-| `docs/adr/` | Architecture decision records (0001 single crate, 0002 project-files port, 0003 coordinates & keys, 0004 completion module/port). |
+| `docs/adr/` | Architecture decision records (0001 single crate, 0002 project-files port, 0003 coordinates & keys, 0004 completion module/port, 0005 completion trigger and file-name order). |
 | `scripts/verify.ps1`, `scripts/verify.sh` | Local gate mirroring CI: fmt check, clippy -D warnings, test, build, check, wasm size budget. |
 | `scripts/release.ps1` | One-shot release packaging: test → build → check → signed pack → check package → SHA-256 + next steps. |
 | `.github/workflows/ci.yml` | CI: fmt, clippy, test, build, check, wasm size budget. |
@@ -52,10 +52,10 @@ Guidance for AI coding agents working on this repository.
 
 ## Build and test
 
-Requirements: Rust (stable) with the `wasm32-wasip2` target, and `openidea-plugin` aligned with the OpenIDEA release you target (this repo targets plugin API 1.26 / OpenIDEA 0.1.63):
+Requirements: Rust (stable) with the `wasm32-wasip2` target, and `openidea-plugin` from an OpenIDEA revision with plugin API 1.28 completion-provider `triggerCharacters` support. The plugin's runtime SDK dependency is still `v0.1.63` because the trigger declaration is manifest-only; update that pin when the host API is available in a tagged release.
 
 ```powershell
-cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin --tag v0.1.63
+cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin --branch main
 rustup target add wasm32-wasip2
 ```
 
@@ -94,7 +94,7 @@ Development loop: `openidea-plugin build`, then either `openidea-plugin link` (f
 - The highlighter classifies comments and strings first, then assigns types/properties/keywords by context (`schema`, `endpoints`, `cmd`, `include`, query `? { ... }`, path parameters). Any change to `highlight.rs` must keep the existing tests and the corpus audit (517 files / 2391 defs / 3840 refs / 471 includes on the reference corpus) green.
 - Navigation decisions must stay testable through the `ProjectFiles` port (`navigation.rs`/`links.rs` tests use `NoFiles`/`FixedFiles`); only `project_files.rs` may call `openidea_plugin::host`.
 - Completion logic (`src/completion/*`) receives `&dyn ProjectFiles` too: pure context/table/path/middleware helpers are unit-tested with in-memory substitutes (`NoProject`, `TestFiles`, `SearchProject`); `find_files`/`search_text` failures degrade to empty/current-document results. `completion_test.rs` drives `XidlPlugin.completion` through `MockHost` (`open_editor`, `add_file`, `on_search`).
-- Completion items: annotations show `label` `@name`, use `filter_text = name` and insert text without the leading `@`, replacing only the typed prefix after `@`; keyword/verb snippets start with the keyword and use `$1`/`${1:…}`/`$0`; include items replace the whole string content and keep quotes; middleware replace-map completion is only offered after a colon. The WASM size budget is tight (306,090 bytes): optional per-item `detail`/`sort_text` strings were intentionally omitted, so do not add back long static text without measuring `openidea-plugin build`.
+- Completion items: annotations show `label` `@name`, use `filter_text = name` and insert text without the leading `@`, replacing only the typed prefix after `@`; keyword/verb snippets start with the keyword and use `$1`/`${1:…}`/`$0`; include items replace the whole string content and keep quotes, and carry a compact numeric `sort_text` for file-name ordering (same-named files prefer the current directory, then relative path); middleware replace-map completion is only offered after a colon. The WASM size budget is tight (306,090 bytes): optional per-item `detail` strings were intentionally omitted, so do not add back long static text without measuring `openidea-plugin build`.
 - Schema keys: always `schema_key(name)` / `SCHEMA_KEY_PREFIX` from `src/schema.rs`; anchors use UTF-16 line/column (`openidea_plugin::text::position`), syntax tokens use UTF-8 byte offsets.
 
 ## Code principles
@@ -102,7 +102,7 @@ Development loop: `openidea-plugin build`, then either `openidea-plugin link` (f
 - Keep the plugin a **single WebAssembly component** with minimal capabilities. The only declared capability is `project.read` (low risk); it is used by the document indexer and by include-path resolution. Do not add network, filesystem or process capabilities without a strong reason and a README explanation.
 - Do not pull in OpenIDEA sources or patch the IDE; this plugin uses the public plugin API only.
 - The wasm exports must stay in sync with the manifest: `syntax-provider`, `document-indexer`, `providers#definition`, `language-features#document-links`. `register_plugin!(XidlPlugin, syntax, providers, indexing, language_features)` handles this.
-- Keep `engines.openidea` at or below the API actually used; it is currently `^1.26`.
+- Keep `engines.openidea` at or below the API actually needed; it is currently `^1.28` for the manifest-only completion `triggerCharacters` contribution.
 - Respect the layering in `docs/architecture.md`: `text`/`lexer` → `schema`/`highlight`/`outline`/`folding`/`index`/`include` → `navigation`/`links` → `lib`; no cycles, no `openidea_plugin::host` outside `project_files.rs`.
 - Keep `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean; do not add `#[allow]` without a reason comment.
 - Do not commit secrets. Publisher signing keys live outside the repository (for this workspace: `C:\code\rust\keys\mornan-chen.key`) and must never be pushed.

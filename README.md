@@ -28,10 +28,13 @@ An [OpenIDEA](https://openidea.sh) language plugin for `.xidl` files — a go-ze
     current document if search is unavailable).
   - **`include` paths**: inside `include { "…" }`, offers `.xidl` files of the open project as
     paths relative to the current document directory (excluding the document itself, filtered
-    by the typed prefix), replacing the string content while keeping the quotes.
-  - Note: `@` is an auto-trigger character, but a plain `"` is not one for XIDL documents in
-    OpenIDEA 0.1.63. Inside `include { "" }` press `Ctrl+Space`, or type the first path
-    letters (`co`, `shar`, `shared/im`) for the list to open automatically.
+    by the typed prefix, sorted by file name with ASCII-case-insensitive order), replacing the
+    string content while keeping the quotes. Same-named files prefer the current directory, then
+    follow their relative paths.
+  - Note: with an OpenIDEA build that supports plugin API 1.28 and provider `triggerCharacters`,
+    typing `"` inside `include` opens the list automatically; the plugin declares the quote as a
+    completion trigger. Older OpenIDEA builds (0.1.63/0.1.64) do not support plugin-declared
+    triggers: there press `Ctrl+Space`, or type the first path letters (`co`, `shar`, `shared/im`).
 - **Go to definition**
   - Cross-file: `schema` definitions and type references (field types, query parameters, path parameters, request/response types) are published through `documentIndexers`; `Ctrl+B` / `Ctrl+Click` jumps to the declaration, and Find Usages / Rename work as well
   - `Ctrl+B` / `Ctrl+Click` on a `schema` declaration name shows its usages (including the indexed references) instead of reporting a missing language server
@@ -56,10 +59,13 @@ The plugin requests exactly one capability:
 
 ## Development
 
-Requirements: Rust (stable) with the `wasm32-wasip2` target, and `openidea-plugin` matching the OpenIDEA release you target (this repo is built with `v0.1.63`, plugin API 1.26):
+Requirements: Rust (stable) with the `wasm32-wasip2` target, and `openidea-plugin` built from an
+OpenIDEA revision that supports plugin API 1.28 and completion-provider `triggerCharacters`
+(this plugin change is manifest-only, so the runtime SDK dependency remains at `v0.1.63` until that
+host API is available in a tagged release):
 
 ```powershell
-cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin --tag v0.1.63
+cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin --branch main
 rustup target add wasm32-wasip2
 ```
 
@@ -136,7 +142,7 @@ tests/
 docs/
   architecture.md          # layers, dependency rules, contracts
   adr/                     # 0001 single crate, 0002 project-files port, 0003 coordinates/keys,
-                           # 0004 completion as pure module + extended port
+                           # 0004 completion as pure module + extended port, 0005 trigger/file order
 scripts/
   verify.ps1 / verify.sh   # local gate mirroring CI
   release.ps1              # signed pack + SHA-256 + next steps
@@ -172,7 +178,8 @@ Release checklist (tag, GitHub Release asset, registry PR) is described in
 
 - Syntax-level highlighting plus text-based schema indexing; no full semantic validation or diagnostics.
 - Completion is caret-context based and intentionally conservative: it covers annotations, declarations/keywords, built-in types, middleware names in the two middleware annotations, and `include` paths; schema/field/query-parameter name completion is not included yet.
-- A plain `"` is not an auto-trigger character for XIDL in OpenIDEA 0.1.63, so `include { "" }` opens its list on `Ctrl+Space` or after typing a path prefix.
+- Typing `"` inside `include` opens completion automatically only on OpenIDEA builds with plugin API 1.28 provider `triggerCharacters` support. On older 0.1.63/0.1.64 builds, press `Ctrl+Space` or type a path prefix; `@` remains a built-in trigger.
+- `include` candidates use file-name order in the editor's default relevance sorting. With the editor's sort-alphabetically option on, the editor sorts them by their full relative path instead.
 - When the same `schema` name is defined in several projects, navigation follows the host's module-priority resolution and shows a picker if several targets remain.
 - `include` navigation and completion require the target file to be inside the currently open project.
 
